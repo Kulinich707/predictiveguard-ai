@@ -10,15 +10,23 @@ dependencies = [
     "matplotlib>=3.9.0,<4.0.0",
     "mlflow>=3.5.0,<4.0.0",
     "numpy>=2.0.0,<3.0.0",
+    "onnxruntime>=1.24,<2",
     "pandas>=2.2.0,<3.0.0",
+    "defusedxml>=0.7.1,<1",
+    "pypdf>=6.12,<8",
+    "python-multipart>=0.0.27,<1",
     "pydantic-settings>=2.10.0,<3.0.0",
     "psycopg2-binary>=2.9.0,<3.0.0",
     "scikit-learn>=1.6.0,<2.0.0",
     "seaborn>=0.13.0,<1.0.0",
+    "tokenizers>=0.22,<1",
     "uvicorn[standard]>=0.35.0,<1.0.0",
     "faststream[rabbit]>=0.6.0,<0.7.0",
     "aiohttp>=3.12,<4",
     "psutil>=7,<8",
+    "opentelemetry-sdk>=1.45,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45,<2",
+    "prometheus-client>=0.23,<1",
 ]
 
 [dependency-groups]

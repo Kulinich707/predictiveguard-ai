@@ -1,0 +1,29 @@
+services:
+  engineer:
+    image: ${COMPOSE_PROJECT_NAME}-engineer:0.2.0
+    build:
+      context: .
+      target: engineer
+    init: true
+    command: [uvicorn, predictiveguard.agent.app:app, --host, 0.0.0.0, --port, "8010", --workers, "1", --no-access-log]
+    environment:
+      LLM_API_KEY: ${LLM_API_KEY:?Set LLM_API_KEY in .env}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://ftii.llm.actcognitive.org/v1}
+      LLM_MODEL: ${LLM_MODEL:-bonsai2-27b}
+      AGENT_API_URL: http://app:8000
+      AGENT_CALL_INTERVAL_SECONDS: 6
+      AGENT_POLL_SECONDS: 12
+    ports:
+      - "127.0.0.1:${AGENT_LOCAL_PORT:-8010}:8010"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 1g
+    restart: unless-stopped
+    networks:
+      - predictiveguard
