@@ -12,7 +12,7 @@ BATCH_SIZE = 16
 MAX_TOKENS = 256
 MAX_CANDIDATES = 16
 SEMANTIC_MINIMUM = 0.75
-FOLLOW_UP = re.compile(r"\b(?:это|этот|этого|этой|его|её|там|они|их|а как|а чем|а сколько)\b", re.I)
+FOLLOW_UP = re.compile(r"^\s*а\b|\b(?:это|этот|этого|этой|его|её|там|они|их)\b", re.I)
 ASSESSMENT_CONTEXT = {
     "failure": "Диагностика неполадки, причины тревог и проверки оборудования.",
     "no_failure": "Плановое обслуживание, профилактические проверки оборудования.",
@@ -102,14 +102,16 @@ class IndexedManual:
         )
 
     def search(self, question: str, prediction: str | None = None, *, previous_question=""):
-        if previous_question and FOLLOW_UP.search(question):
-            query = f"{previous_question}\n{question}"
-        else:
-            query = question
+        follow_up = previous_question and FOLLOW_UP.search(question)
+        query = f"{previous_question}\n{question}" if follow_up else question
         semantic_query = " ".join(
             part for part in (query, ASSESSMENT_CONTEXT.get(prediction)) if part
         )
-        scores = self.vectors @ self.encoder.encode([semantic_query], query=True)[0]
+        queries = [semantic_query, previous_question] if follow_up else [semantic_query]
+        similarities = self.vectors @ self.encoder.encode(queries, query=True).T
+        scores = similarities[:, 0]
+        if follow_up:
+            scores = (2 * scores + similarities[:, 1]) / 3
         lexical = self.manual.keyword_scores(query, prediction)
 
         scores -= self.index_penalties
@@ -122,8 +124,12 @@ class IndexedManual:
             for rank, index in enumerate(ranked, 1):
                 combined[index] += weight / (6 + rank)
         ranked = [index for index, _ in combined.most_common()]
-        if keywords and lexical[keywords[0]] >= 8:
+        anchor = None
+        if follow_up and dense:
+            anchor = dense[0]
+        elif keywords and lexical[keywords[0]] >= 8:
             anchor = keywords[0]
+        if anchor is not None:
             ranked.remove(anchor)
             ranked.insert(0, anchor)
         return self.manual.sources(ranked)

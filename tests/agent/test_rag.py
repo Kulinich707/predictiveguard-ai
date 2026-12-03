@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import numpy as np
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from predictiveguard.agent.app import app, lifespan
@@ -35,13 +36,20 @@ def test_semantic_search_retrieves_a_paraphrase_without_matching_words():
     assert indexed.search("AL123")[0]["location"] == "стр. PDF 3"
 
 
-def test_semantic_follow_up_uses_the_previous_question():
+@pytest.mark.parametrize(
+    ("previous_question", "question"),
+    [
+        ("Как проверить концентрацию?", "А чем это проверять?"),
+        ("Что сказано о тяговых стержнях?", "А в какую сторону вставляют оправку?"),
+    ],
+)
+def test_semantic_follow_up_uses_the_previous_question(previous_question, question):
     encoder = Mock()
-    encoder.encode.side_effect = [np.eye(3), np.array([[1, 0, 0]])]
+    encoder.encode.side_effect = [np.eye(3), np.array([[1, 0, 0], [1, 0, 0]])]
     indexed = IndexedManual(MANUAL, encoder)
-    assert indexed.search("А чем это проверять?", previous_question="Как проверить концентрацию?")
+    assert indexed.search(question, previous_question=previous_question)
     encoder.encode.assert_called_with(
-        ["Как проверить концентрацию?\nА чем это проверять?"], query=True
+        [f"{previous_question}\n{question}", previous_question], query=True
     )
 
 
@@ -60,7 +68,8 @@ async def test_upload_once_reuses_index_and_questions_use_only_selected_document
 
             async def upload(content):
                 response = await client.post(
-                    "/api/manuals", files={"document": ("example.pdf", content, "application/pdf")}
+                    "/api/manuals",
+                    files={"document": ("example.pdf", content, "application/pdf")},
                 )
                 assert response.status_code == 200
                 return response.json()["document_id"]

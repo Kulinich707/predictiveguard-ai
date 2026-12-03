@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.7.1
+
 FROM python:3.12.12-slim-bookworm AS runtime
 
 WORKDIR /app

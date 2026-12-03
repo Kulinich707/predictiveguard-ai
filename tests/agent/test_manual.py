@@ -11,8 +11,14 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from predictiveguard.agent.app import app, lifespan
-from predictiveguard.agent.core import ChatRequest, Engineer
+from predictiveguard.agent.core import (
+    MAX_CONTEXT_BYTES,
+    ChatRequest,
+    Engineer,
+    context_size,
+)
 from predictiveguard.agent.manual import Manual, ManualError, Passage, read_manual
+from predictiveguard.agent.rag import EmbeddingError
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PREVENTION = "Профилактика. Проверяйте наработку инструмента по журналу обслуживания."
@@ -220,7 +226,8 @@ async def test_document_upload_rejects_invalid_requests_before_chat(monkeypatch)
             assert invalid_type.status_code == 415
 
             missing_part = await client.post(
-                "/api/chat/document", files={"document": ("manual.pdf", b"test", "application/pdf")}
+                "/api/chat/document",
+                files={"document": ("manual.pdf", b"test", "application/pdf")},
             )
             assert missing_part.status_code == 422
 
@@ -311,6 +318,67 @@ async def test_document_mode_does_not_invent_an_answer_without_matches():
     gateway.complete.assert_not_awaited()
 
 
+async def test_long_history_leaves_room_for_retrieved_excerpt():
+    manual = Manual("operator.pdf", (Passage("стр. PDF 1", "перегрев " * 65),))
+    payload = ChatRequest(
+        message="перегрев " * 110,
+        action="document",
+        request_id=uuid4(),
+        history=[{"question": str(index) + "в" * 239, "answer": "а" * 360} for index in range(3)],
+    )
+
+    async def complete(messages):
+        assert context_size(messages) <= MAX_CONTEXT_BYTES
+        assert json.loads(messages[1]["content"])["history"][-1] == payload.history[-1].model_dump()
+        assert len(json.loads(messages[1]["content"])["history"]) < len(payload.history)
+        excerpt = json.loads(messages[-1]["content"])["manual_excerpts"][0]
+        assert excerpt["text"] == manual.passages[0].text
+        return '{"answer":"Сведения о перегреве [1]."}'
+
+    result = await Engineer(AsyncMock(complete=complete), AsyncMock()).chat(payload, manual)
+    assert result["sources"][0]["location"] == "стр. PDF 1"
+    assert result["llm_calls"] == 1
+
+
+async def test_retrieval_error_preserves_successful_score_in_http_response(task, monkeypatch):
+    from unittest.mock import Mock
+
+    task_id, document_id = uuid4(), uuid4()
+    prediction = {"prediction": "failure", "failure_probability": 0.8}
+    manual = Mock(filename="operator.pdf")
+    manual.search.side_effect = EmbeddingError("ONNX unavailable")
+    async with lifespan(app):
+        app.state.documents[document_id] = (None, manual)
+        execute = AsyncMock(
+            return_value={
+                "status": "SUCCEEDED",
+                "task_id": str(task_id),
+                "result": prediction,
+            }
+        )
+        monkeypatch.setattr(app.state.engineer.tools, "execute", execute)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/api/chat",
+                json={
+                    "action": "score",
+                    "message": "Дай рекомендации.",
+                    "features": task.features.model_dump(),
+                    "allow_scoring": True,
+                    "request_id": str(task_id),
+                    "document_id": str(document_id),
+                },
+            )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["evidence"][0]["result"]["result"] == prediction
+    assert result["manual"]["searched"] is False
+    assert result["retryable"] is True
+    assert "Оценка готова" in result["answer"]
+    assert result["llm_calls"] == 0
+    execute.assert_awaited_once()
+
+
 async def test_document_upload_reuses_parsed_manual_and_requires_a_file(monkeypatch):
     parsed = read_manual("operator.docx", docx_bytes())
     from unittest.mock import Mock
@@ -372,10 +440,13 @@ def test_manual_search_understands_colloquial_equipment_parts(question, location
 )
 async def test_document_accepts_referenced_outputs_or_explains_missing_grounding(raw):
     manual = Manual(
-        "operator.pdf", (Passage("стр. PDF 196", "Tool Holder Assembly [1] Pull Stud."),)
+        "operator.pdf",
+        (Passage("стр. PDF 196", "Tool Holder Assembly [1] Pull Stud."),),
     )
     payload = ChatRequest(
-        message="Из чего состоит держатель инструмента?", action="document", request_id=uuid4()
+        message="Из чего состоит держатель инструмента?",
+        action="document",
+        request_id=uuid4(),
     )
 
     async def complete(messages):

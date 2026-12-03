@@ -383,3 +383,29 @@ async def test_explicit_score_retries_only_answer(task, first_reply):
     assert result["answer"] == "Проверьте состояние инструмента."
     assert result["llm_calls"] == 2
     tools.execute.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Остановите станок и снизьте нагрузку.",
+        "Значение 143 указывает на критический износ инструмента.",
+        "Температура и износ в первую очередь влияют на текущий риск.",
+    ],
+)
+async def test_scoring_retries_unsafe_or_unsupported_recommendations(task, answer):
+    payload = request(features=task.features, allow_scoring=True, action="score")
+    tools = AsyncMock()
+    tools.execute.return_value = {
+        "task_id": str(payload.request_id),
+        "status": "SUCCEEDED",
+        "result": {"prediction": "failure", "failure_probability": 0.98},
+    }
+    llm = gateway(
+        {"answer": answer},
+        {"answer": "Сверьте показания нагрузки с журналом тревог."},
+    )
+    result = await Engineer(llm, tools).chat(payload)
+    assert result["answer"] == "Сверьте показания нагрузки с журналом тревог."
+    assert result["llm_calls"] == 2
+    tools.execute.assert_awaited_once()
